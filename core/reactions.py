@@ -21,7 +21,7 @@ class Reactions:
             self.pet.play("curious", loops=None)
 
     def working(self, busy=True):
-        """坐到笔记本后面打字，一直到 success / failed。"""
+        """坐在笔记本后面认真工作，一直到 success / failed。"""
         self.pet.play("work", loops=None, busy=busy)
 
     def success(self, text=None):
@@ -36,10 +36,10 @@ class Reactions:
         if text:
             self.pet.say(text, 4000)
 
-    def sleeping(self, deep=False):
-        """deep：离开很久了，钻进纸箱睡。"""
+    def sleeping(self):
+        """睡觉只有一种样子：蜷成一团睡。"""
         if not self.pet.busy:
-            self.pet.play("box" if deep else "sleep", loops=None)
+            self.pet.play("curl_sleep", loops=None)
 
-    def walking(self):
-        self.pet.play("walk", loops=None, busy=False)
+    def sulking(self, text="哼。"):
+        self.pet.start_sulk(text)

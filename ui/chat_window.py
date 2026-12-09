@@ -1,4 +1,5 @@
 import html
+import re
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTextBrowser,
@@ -6,6 +7,9 @@ from PySide6.QtWidgets import (
 )
 from services.ai_service import ask_cat
 from core.worker import run_async
+from core.timeparse import parse, describe
+
+TODO_RE = re.compile(r"^\s*(请|麻烦)?(帮我|给我)?(提醒我|提醒一下|记一下|记得|记住|别忘了|不要忘了|待办|todo)", re.I)
 
 
 def _fmt(text: str) -> str:
@@ -16,9 +20,10 @@ class ChatWindow(QDialog):
     thinking = Signal()      # 开始等 AI 回复（猫咪做“思考”动作）
     answered = Signal()      # 回复到了（猫咪开心一下）
 
-    def __init__(self, name="Mochi"):
+    def __init__(self, name="Mochi", on_todo=None):
         super().__init__()
         self.name = name
+        self.on_todo = on_todo
         self.messages = []   # 发给 AI 的对话历史
         self.lines = []      # 显示在窗口里的消息（HTML）
         self.setWindowTitle(f"和{name}聊天")
@@ -50,7 +55,7 @@ class ChatWindow(QDialog):
         row.addWidget(self.entry, 1)
         row.addWidget(self.send_btn)
         layout.addLayout(row)
-        self.add_cat("喵～我来陪你啦！有什么想聊的？也可以把文件拖到我身上，我帮你总结。")
+        self.add_cat("喵～我来陪你啦！有什么想聊的？也可以把文件拖到我身上，我帮你总结；说“提醒我下午3点交周报”，我就帮你记成待办。")
 
     def _render(self, thinking=False):
         tail = [f"<p><i>{html.escape(self.name)} 正在想……</i></p>"] if thinking else []
@@ -73,6 +78,11 @@ class ChatWindow(QDialog):
             return
         self.entry.clear()
         self.add_user(message)
+        if self.on_todo and TODO_RE.match(message):      # “提醒我……”直接记成待办，不用等 AI
+            title, due = parse(message)
+            self.on_todo(title, due)
+            self.add_cat(f"记下啦：{describe(due)} · {title}" if due else f"记下啦：{title}（放进待办清单了）", remember=False)
+            return
         self._render(thinking=True)
         self.send_btn.setEnabled(False)
         self.thinking.emit()

@@ -2,7 +2,8 @@
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFilter
 
-SRC = Image.open('src.png').convert('RGBA')
+from pathlib import Path
+SRC = Image.open(Path(__file__).with_name('src.png')).convert('RGBA')
 W, H = SRC.size
 EYES = [(440, 310), (627, 310)]   # 左右眼中心（原图坐标）
 EYE_R = 44

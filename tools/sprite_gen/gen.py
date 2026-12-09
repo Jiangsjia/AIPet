@@ -5,7 +5,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 import parts as P
 
-OUT = './out'
+from pathlib import Path as _P
+OUT = str(_P(__file__).with_name('out'))
 CANVAS = 1500                     # 合成画布（原图坐标系）
 CELL = 320                        # 输出单帧尺寸
 OFF = ((CANVAS - P.W) // 2, CANVAS - 80 - P.H)   # 原图在画布中的位置，脚底离底边 80

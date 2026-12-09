@@ -1,9 +1,9 @@
 import random
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QPoint, QPointF
-from PySide6.QtGui import QPainter, QAction, QActionGroup, QIcon
+from PySide6.QtGui import QPainter, QAction, QActionGroup, QIcon, QColor, QFont
 from PySide6.QtWidgets import QWidget, QMenu, QApplication, QSystemTrayIcon
 
 from core.settings import Settings, PRESENCE_LABELS
@@ -12,15 +12,19 @@ from core.activity import ActivityMonitor
 from core.files import read_text, UnsupportedFile
 from core.worker import run_async
 from core.reactions import Reactions
+from core.todos import TodoStore
+from core.timeparse import describe
+from ui.todo_ui import TodoCard, QuickAdd, TodoWindow
 from services.ai_service import summarize_file
 from ui.bubble import Bubble
 from ui.chat_window import ChatWindow
 
 # 存在感档位：待机时多久随机做一次小动作、会不会主动搭话
 AMBIENT = {"quiet": 0.0, "normal": 0.05, "lively": 0.14}
-AMBIENT_MOVES = ["curious", "sing", "stretch", "play", "walk"]
+AMBIENT_MOVES = ["curious", "sing", "stretch", "play"]
 CHATTER = ["今天也一起加油喵～", "要不要喝口水？", "我在这儿陪着你呢", "偷偷伸个懒腰～", "你认真的样子好帅/好美！"]
 SIZES = {"小": 150, "中": 200, "大": 260}
+
 
 
 class PetWindow(QWidget):
@@ -39,8 +43,23 @@ class PetWindow(QWidget):
         self.busy = False            # 正在做提醒、吃文件等重要动作时，不被随机小动作打断
         self.hidden_for_meeting = False
         self.quiet_until = 0.0
-
+        self.sulking = False          # 闹别扭中（背过身）
+        self._coax = 0                # 闹别扭时被哄了几下
+        self._remind_unacked = False  # 上一次久坐提醒有没有被理会
+        self._pokes = []              # 最近几次单击的时间，戳太多会闹别扭
         self.react = Reactions(self)
+
+        # 待办
+        self.todos = TodoStore()
+        self.todos.changed.connect(self.update)
+        self.card = TodoCard()
+        self.quick = QuickAdd()
+        self.quick.added.connect(self.add_todo)
+        self.todo_win = None
+        self.todo_timer = QTimer(self)
+        self.todo_timer.timeout.connect(self.check_todos)
+        self.todo_timer.start(15_000)
+        QTimer.singleShot(3000, self.check_todos)
 
         # 动画
         self.state, self.frames, self.idx, self.step = "idle", [], 0, 1
@@ -139,6 +158,20 @@ class PetWindow(QWidget):
             p.scale(1 + (1 - self.squash) * 0.7, self.squash)
             p.translate(-w / 2, -h * 0.95)
         p.drawPixmap(0, 0, self.frames[self.idx])
+        p.resetTransform()
+        n = len(self.todos.due_soon())
+        if n and self.state != "hide":                     # 头顶的数字角标：快到点 / 已到点的待办
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r_ = self._badge_rect()
+            p.setPen(QColor("#fffaf3")); p.setBrush(QColor("#c0473c"))
+            p.drawEllipse(r_)
+            f = QFont(); f.setPointSize(max(9, int(r_.height() * 0.42))); f.setBold(True); p.setFont(f)
+            p.drawText(r_, Qt.AlignmentFlag.AlignCenter, str(n) if n < 10 else "9+")
+
+    def _badge_rect(self):
+        from PySide6.QtCore import QRectF
+        d = max(20, self.width() * 0.11)
+        return QRectF(self.width() * 0.70, self.height() * 0.10, d, d)
 
     # ---------- 物理手感 ----------
     def _kick_physics(self):
@@ -176,6 +209,10 @@ class PetWindow(QWidget):
         self._hover.stop()
 
     def _noticed(self):
+        soon = self.todos.due_soon()
+        if soon:
+            t = min(soon, key=lambda x: x.due)
+            self.say(f"别忘了：{t.text}（{describe(t.due)}）", 2500, important=True)
         if self.state == "idle" and not self.busy and self.presence() != "quiet":
             self.play("curious", loops=1)
 
@@ -206,39 +243,11 @@ class PetWindow(QWidget):
         p = AMBIENT[self.presence()]
         if r < p:
             move = random.choice(AMBIENT_MOVES)
-            if move == "walk":
-                self._stroll()
-            else:
-                self.play(move, loops=2 if self.sprites.states[move]["loop"] else 1)
+            self.play(move, loops=2 if self.sprites.states[move]["loop"] else 1)
             if self.presence() == "lively" and random.random() < 0.3:
                 self.say(random.choice(CHATTER))
         elif r < p + 0.35:
             self.play("blink")
-
-    def _stroll(self):
-        """活泼档：沿着屏幕底边溜达一小段。"""
-        scr = (QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()).availableGeometry()
-        dx = random.choice([-1, 1]) * random.randint(60, 160)
-        target = max(scr.left(), min(self.x() + dx, scr.right() - self.width()))
-        steps = 20
-        start = self.x()
-        self.react.walking()
-        self.pivot = QPointF(self.width() / 2, self.height() * 0.9)
-        self.tilt_target = 3.0 if dx > 0 else -3.0       # 朝走的方向微微前倾
-        self._kick_physics()
-        def step(i=1):
-            if self._dragging:
-                return
-            self.move(int(start + (target - start) * i / steps), self.y())
-            if i < steps:
-                QTimer.singleShot(60, lambda: step(i + 1))
-            else:
-                self.s.set("pos", [self.x(), self.y()])
-                self.tilt_target = 0.0
-                self._kick_physics()
-                if self.state == "walk":
-                    self.idle()
-        step()
 
     # ---------- 鼠标 ----------
     def mousePressEvent(self, e):
@@ -258,7 +267,7 @@ class PetWindow(QWidget):
             self._drag_started = time.time()
             self._last_x = pos.x()
             self.pivot = QPointF(self._drag_offset)       # 抓住哪里，就绕哪里晃
-            self.react.walking()
+            self.play("surprised", then=lambda: self.play("idle", loops=None), busy=False)   # 被拎起来先吓一跳
             self.bubble.hide()
             self._kick_physics()
         if self._dragging:
@@ -280,7 +289,10 @@ class PetWindow(QWidget):
             if time.time() - self._drag_started > 2.5:
                 self.say(random.choice(["呼～终于落地了", "晕晕的…", "带我去哪儿玩呀？"]), 1800)
         elif self._press_pos is not None:
-            self._click_timer.start(260)   # 等一下，看是不是双击
+            if self.todos.due_soon() and self._badge_rect().adjusted(-6, -6, 6, 6).contains(e.position()):
+                self.show_due_card()        # 点角标：看看是什么事
+            else:
+                self._click_timer.start(260)   # 等一下，看是不是双击
         self._drag_offset = self._press_pos = None
 
     def mouseDoubleClickEvent(self, e):
@@ -290,16 +302,55 @@ class PetWindow(QWidget):
             self.open_chat()
 
     def pat(self):
-        """单击 = 摸摸头。如果它正在提醒你起身，点它就表示“知道啦”。"""
+        """单击 = 摸摸头。
+        - 它正在提醒你起身时，点它表示“知道啦”；
+        - 它在闹别扭时，点两下哄好它；
+        - 短时间里戳太多下，它会背过身去闹别扭。"""
+        now = time.time()
+        if self.sulking:
+            self._coax += 1
+            if self._coax == 1:
+                self.play("sulk", loops=None, busy=True)
+                self.say("哼！", 1200, important=True)
+            else:
+                self.end_sulk(forgive=True)
+            return
         if self.state in ("remind", "stretch"):
+            self._remind_unacked = False
             self.monitor.reset_session()
             self.play("celebrate", loops=2)
             self.say("好耶～起来走走，等你回来！", important=True)
             return
         if self.busy:
             return
+        self._pokes = [t for t in self._pokes if now - t < 3] + [now]
+        if len(self._pokes) >= 6:
+            self._pokes.clear()
+            self.start_sulk("别戳啦！哼，不理你了。", seconds=12)
+            return
         self.play("happy", loops=2)
         self.say(random.choice(["呼噜呼噜～", "再摸一下嘛", "喜欢你！", "喵～"]), 1800)
+
+    # ---------- 闹别扭 ----------
+    def start_sulk(self, text, seconds=25):
+        self.sulking, self._coax = True, 0
+        self.play("sulk", loops=None, busy=True)
+        self.say(text + "（点我两下哄哄我）", 3500, important=True)
+        token = object(); self._sulk_token = token
+        QTimer.singleShot(seconds * 1000, lambda: self.sulking and self._sulk_token is token and self.end_sulk(forgive=False))
+
+    def end_sulk(self, forgive=True):
+        self.sulking = False
+        self.busy = False
+        if forgive:
+            if self._remind_unacked:                  # 哄好了也算理会了提醒
+                self._remind_unacked = False
+                self.monitor.reset_session()
+            self.play("surprised", then=lambda: self.play("happy", loops=2))
+            self.say("好啦好啦，原谅你了～", 2200)
+        else:
+            self.idle()
+            self.say("算了，不跟你计较了。", 2000)
 
     # ---------- 拖文件喂食 ----------
     def _local_file(self, mime):
@@ -313,7 +364,7 @@ class PetWindow(QWidget):
         if self._local_file(e.mimeData()) and not self.busy:
             e.acceptProposedAction()
             self.play("curious", loops=None)
-            self.say("要喂我吃吗？", 1500)
+            self.say("这是什么？要喂我吃吗？", 1500)
 
     def dragLeaveEvent(self, e):
         if self.state == "curious" and not self.busy:
@@ -351,19 +402,29 @@ class PetWindow(QWidget):
 
     # ---------- 用户状态 ----------
     def on_sit_too_long(self, minutes):
-        if self.hidden_for_meeting:
+        if self.hidden_for_meeting or self.sulking:
             return
+        if self._remind_unacked:
+            # 上一次提醒没理它：这次背过身闹别扭
+            self.start_sulk(f"都坐了 {minutes} 分钟了，提醒你也不理我…", seconds=25)
+            return
+        self._remind_unacked = True
         self.play("remind", loops=3, then=lambda: self.play("stretch", then="idle"), busy=True)
         self.say(f"已经连续坐了 {minutes} 分钟啦！起来走走、喝口水吧～（点我表示知道啦）", 6000, important=True)
 
     def on_went_away(self):
+        if self.sulking:
+            self.sulking = False
+            self.busy = False
         if self.busy or self.hidden_for_meeting:
             return
         self.react.sleeping()
-        # 离开超过 15 分钟，钻进纸箱睡得更香
-        QTimer.singleShot(15 * 60_000, lambda: self.monitor.away and self.state == "sleep" and self.react.sleeping(deep=True))
 
     def on_came_back(self, minutes):
+        self._remind_unacked = False                  # 离开过电脑，就算起身活动了
+        if self.sulking:
+            self.end_sulk(forgive=True)
+            return
         if self.hidden_for_meeting:
             return
         self.play("happy", loops=2)
@@ -375,6 +436,135 @@ class PetWindow(QWidget):
             return
         self.play("tired", loops=4)
         self.say(f"{datetime.now().hour} 点啦，今天辛苦了…早点下班吧？", 5000, important=True)
+
+    # ---------- 待办 ----------
+    def open_quick_add(self):
+        self.quick.open_near(self.frameGeometry())
+
+    def open_todos(self):
+        if self.todo_win is None:
+            self.todo_win = TodoWindow(self.todos, on_completed=self.on_todo_done)
+        self.todo_win.show_up()
+
+    def add_todo(self, title, due):
+        t = self.todos.add(title, due)
+        if not self.busy and not self.sulking:
+            self.play("happy", loops=1)
+        self.say(f"记下啦：{describe(due)} · {title}" if due else f"记下啦：{title}（放进清单了）", 2600, important=True)
+        self.update()
+        return t
+
+    def on_todo_done(self, t):
+        """完成一件：撒花；今天的都做完了：再哼首歌。"""
+        if t is None:
+            return
+        left = self.todos.today()
+        if not self.busy and not self.sulking:
+            self.play("celebrate", loops=2, then=(lambda: self.play("sing", loops=2)) if not left else "idle")
+        self.say("+1！今天的事全做完啦～" if not left else f"+1！还剩 {len(left)} 件", 2400, important=True)
+        self.update()
+
+    def _card_anchor(self):
+        return self.frameGeometry()
+
+    def show_due_card(self, t=None, again=False):
+        due = sorted(self.todos.due_soon(), key=lambda x: x.due)
+        if t is None:
+            if not due:
+                return
+            t = due[0]
+        now = datetime.now()
+        late = t.due and t.due < now - timedelta(minutes=1)
+        header = ("又到时间啦" if again else "到点啦") if t.due and t.due <= now else "快到时间啦"
+        header += f" · {describe(t.due)}"
+        lines = [(t.text, "title")]
+        if late:
+            mins = int((now - t.due).total_seconds() // 60)
+            lines.append((f"已经过了 {mins} 分钟" if mins < 120 else "已经过期了", "late"))
+        others = [x for x in due if x.id != t.id]
+        if others:
+            lines.append((f"还有 {len(others)} 件也快到了", "muted"))
+
+        def done():
+            self.todos.complete(t.id)
+            self.on_todo_done(t)
+
+        def later():
+            self.todos.snooze(t.id, 10)
+            self.say("好，10 分钟后再叫你～", 1800, important=True)
+
+        self.card.show_card(self._card_anchor(), header, lines,
+                            [("完成 ✓", done, True), ("10 分钟后", later, False), ("查看清单", self.open_todos, False)],
+                            ms=60_000)
+
+    def check_todos(self, now=None):
+        """每 15 秒检查一次：到点提醒、没理再提醒一次、早上汇总、下班前收尾。"""
+        now = now or datetime.now()
+        self.update()                                   # 刷新角标
+        if self._dragging:
+            return
+        today = now.strftime("%Y-%m-%d")
+        # 1) 到点提醒（每件事到点提醒一次；5 分钟没处理再提醒一次，之后只留角标）
+        for t in sorted(self.todos.open_items(), key=lambda x: x.due or now):
+            if not t.due or t.due > now:
+                continue
+            if t.notified is None:
+                t.notified = now; self.todos.save()
+                self._remind_todo(t, again=False)
+                return
+            if not t.renotified and now - t.notified >= timedelta(minutes=5) and not self.card.isVisible():
+                t.renotified = True; self.todos.save()
+                self._remind_todo(t, again=True)
+                return
+        if self.card.isVisible() or self.hidden_for_meeting or self.monitor.away:
+            return
+        # 2) 早上（或当天第一次见面）：今天有哪些事
+        todays = self.todos.today(now)
+        if self.s.get("todo_morning") != today and now.hour >= 7 and now.hour < self.s["overtime_hour"] - 1:
+            self.s.set("todo_morning", today)
+            if todays:
+                self._summary_card(now, todays)
+                return
+        # 3) 下班前：没做完的要不要挪到明天
+        if self.s.get("todo_evening") != today and now.hour >= self.s["overtime_hour"] - 1:
+            self.s.set("todo_evening", today)
+            left = [t for t in todays if t.due]
+            if left:
+                self._evening_card(now, left)
+
+    def _remind_todo(self, t, again):
+        if self.hidden_for_meeting:                     # 开会躲起来时：只用系统通知，猫不出来
+            if self.tray:
+                self.tray.showMessage("待办提醒", f"{t.text}（{describe(t.due)}）")
+            return
+        if not again and not self.busy and not self.sulking and self.presence() != "quiet":
+            self.play("remind", loops=2)
+        self.show_due_card(t, again=again)
+
+    def _summary_card(self, now, todays):
+        h = now.hour
+        greet = "早上好" if h < 11 else "中午好" if h < 14 else "下午好"
+        items = sorted(todays, key=lambda t: t.due or now.replace(hour=23, minute=59))
+        lines = [(f"{t.due.strftime('%H:%M') if t.due and t.due.date() == now.date() else ('已过期' if t.due else '随时')}  {t.text}", "text")
+                 for t in items[:3]]
+        if len(items) > 3:
+            lines.append((f"还有 {len(items) - 3} 件", "muted"))
+        if not self.busy and self.presence() != "quiet":
+            self.play("happy", loops=1)
+        self.card.show_card(self._card_anchor(), f"{greet} · 今天有 {len(items)} 件事", lines,
+                            [("打开清单", self.open_todos, True), ("好的", None, False)], ms=20_000)
+
+    def _evening_card(self, now, left):
+        lines = [(f"{t.text}", "text") for t in left[:3]]
+        if len(left) > 3:
+            lines.append((f"还有 {len(left) - 3} 件", "muted"))
+
+        def move():
+            self.todos.move_to_tomorrow([t.id for t in left], now)
+            self.say("都挪到明天啦，今天辛苦了～", 2200, important=True)
+
+        self.card.show_card(self._card_anchor(), f"下班前收个尾 · 还有 {len(left)} 件没做完", lines,
+                            [("都挪到明天", move, True), ("知道了", None, False)], ms=60_000)
 
     # ---------- 开会躲起来 ----------
     def hide_for_meeting(self, minutes=None):
@@ -400,6 +590,9 @@ class PetWindow(QWidget):
     # ---------- 菜单 ----------
     def show_menu(self, global_pos):
         m = QMenu(self)
+        m.addAction("记一件事", self.open_quick_add)
+        m.addAction(f"待办清单（{len(self.todos.today())}）", self.open_todos)
+        m.addSeparator()
         m.addAction("和我聊天", self.open_chat)
         m.addAction("摸摸头 ❤️", self.pat)
 
@@ -448,7 +641,7 @@ class PetWindow(QWidget):
         self.quiet_until = time.time() + 3600
         self.bubble.hide()
         if not self.busy:
-            self.play("box", loops=3)
+            self.play("curl_sleep", loops=3)
 
     def set_size(self, px):
         self.s.set("size", px)
@@ -461,7 +654,7 @@ class PetWindow(QWidget):
 
     def open_chat(self):
         if self.chat is None:
-            self.chat = ChatWindow(self.s["name"])
+            self.chat = ChatWindow(self.s["name"], on_todo=self.add_todo)
             self.chat.thinking.connect(lambda: None if self.busy else self.react.working(busy=False))
             self.chat.answered.connect(lambda: None if self.busy else self.play("happy", loops=1))
         self.chat.show_up()
@@ -484,6 +677,8 @@ class PetWindow(QWidget):
         self.tray.setToolTip(self.s["name"])
         menu = QMenu()
         menu.addAction(f"叫{self.s['name']}出来", self.come_back)
+        menu.addAction("记一件事", self.open_quick_add)
+        menu.addAction("待办清单", self.open_todos)
         menu.addAction("和我聊天", self.open_chat)
         menu.addAction("开会躲起来", lambda *_: self.hide_for_meeting(None))
         menu.addSeparator()

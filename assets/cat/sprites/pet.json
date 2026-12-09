@@ -49,95 +49,88 @@
       "fps": 8,
       "loop": false
     },
-    "sleep": {
-      "label": "睡觉 / 专注陪伴",
-      "row": 6,
-      "frames": 12,
-      "fps": 6,
-      "loop": true
-    },
     "eat": {
       "label": "吃文件",
-      "row": 7,
+      "row": 6,
       "frames": 8,
       "fps": 8,
       "loop": false
     },
     "tired": {
       "label": "累了 / 加班",
-      "row": 8,
+      "row": 7,
       "frames": 8,
       "fps": 6,
       "loop": true
     },
-    "walk": {
-      "label": "走动",
-      "row": 9,
-      "frames": 8,
-      "fps": 10,
-      "loop": true
-    },
     "hide": {
       "label": "躲起来",
-      "row": 10,
+      "row": 8,
       "frames": 8,
       "fps": 12,
       "loop": false
     },
     "surprised": {
       "label": "吓一跳",
-      "row": 11,
+      "row": 9,
       "frames": 8,
       "fps": 12,
       "loop": false
     },
     "sad": {
       "label": "伤心",
-      "row": 12,
+      "row": 10,
       "frames": 8,
       "fps": 6,
       "loop": true
     },
     "grumpy": {
       "label": "烦躁",
-      "row": 13,
+      "row": 11,
       "frames": 8,
       "fps": 10,
       "loop": true
     },
     "sing": {
       "label": "哼歌",
-      "row": 14,
+      "row": 12,
       "frames": 8,
       "fps": 8,
       "loop": true
     },
     "celebrate": {
       "label": "撒花庆祝",
-      "row": 15,
+      "row": 13,
       "frames": 8,
       "fps": 10,
       "loop": true
     },
-    "box": {
-      "label": "纸箱里睡觉",
-      "row": 16,
-      "frames": 12,
-      "fps": 6,
-      "loop": true
-    },
     "work": {
       "label": "认真工作",
-      "row": 17,
+      "row": 14,
       "frames": 8,
       "fps": 8,
       "loop": true
     },
     "play": {
       "label": "玩毛线球",
-      "row": 18,
+      "row": 15,
       "frames": 12,
       "fps": 10,
+      "loop": true
+    },
+    "sulk": {
+      "label": "背过身闹别扭",
+      "row": 16,
+      "frames": 8,
+      "fps": 7,
+      "loop": true
+    },
+    "curl_sleep": {
+      "label": "蜷成一团睡",
+      "row": 17,
+      "frames": 10,
+      "fps": 5,
       "loop": true
     }
   }
